@@ -99,12 +99,18 @@ class Meter:
                     self.wfile.write(f"meter upstream error: {e}".encode())
                     return
 
-                self.send_response(status)
-                for k, v in resp_headers:
-                    self.send_header(k, v)
-                self.send_header("Content-Length", str(len(resp_body)))
-                self.end_headers()
-                self.wfile.write(resp_body)
+                try:
+                    self.send_response(status)
+                    for k, v in resp_headers:
+                        self.send_header(k, v)
+                    self.send_header("Content-Length", str(len(resp_body)))
+                    self.end_headers()
+                    self.wfile.write(resp_body)
+                except (BrokenPipeError, ConnectionResetError):
+                    # The worker CLI hung up before we finished relaying the response (it had read
+                    # what it needed, or its stage ended). The upstream call already completed, so we
+                    # still meter it below — a client disconnect is normal for a proxy, not an error.
+                    self.close_connection = True
 
                 usage = _parse_usage(resp_body.decode("utf8", errors="replace"))
                 with meter._lock:
@@ -124,6 +130,15 @@ class Meter:
                 if meter._log_path:
                     with open(meter._log_path, "a", encoding="utf8") as f:
                         f.write(json.dumps(asdict(rec)) + "\n")
+
+            def finish(self):
+                # When the client has already disconnected, the base handler's final wfile flush
+                # raises BrokenPipeError; swallow it so the ThreadingHTTPServer doesn't print a
+                # per-thread traceback for a benign disconnect.
+                try:
+                    super().finish()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
             do_POST = _proxy
             do_GET = _proxy
