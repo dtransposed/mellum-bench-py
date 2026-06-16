@@ -1,0 +1,40 @@
+# Pinned harness CLIs (the Mellum2 workers). Installed versions MUST equal these pins
+# (enforced by tests/security/test_supply_chain.py). Install via scripts/setup.sh.
+# All point at the local metering proxy (-> vLLM) using a dummy API key only.
+#
+# The harnesses are third-party agent CLIs (Node, Go); the benchmark only *drives* them via
+# subprocess. The Python rewrite changes the orchestration, not these external tools.
+
+[codex]
+npm = "@openai/codex"
+version = "0.136.0"
+bin = "codex"
+invoke = "exec"                      # `codex exec [PROMPT]`; non-interactive
+# Custom OpenAI-compatible provider is supplied via `-c` overrides at call time (config/providers/codex.toml).
+
+[opencode]
+npm = "opencode-ai"
+version = "1.0.163"
+bin = "opencode"
+invoke = "run"                       # `opencode run -m <provider>/<model> -p <prompt>`
+config = "config/providers/opencode.json"
+
+[pi]
+npm = "@mariozechner/pi-coding-agent"
+version = "0.73.0"
+bin = "pi"
+invoke = "print"                     # `pi -p --mode json --provider <p> --model <m> <prompt>`
+config = "config/providers/pi.models.json"  # installed to ~/.pi/agent/models.json by setup.sh
+
+# Backend the workers talk to (never the vLLM port directly; always via the proxy).
+[backend]
+server = "vllm"
+# Mellum2 (MellumForCausalLM) support landed in vLLM v0.22.1; earlier releases reject the arch.
+# Requires a CUDA GPU host (no Metal-accelerated vLLM has Mellum support yet). Bump deliberately.
+vllm_version = "0.22.1"
+model = "JetBrains/Mellum2-12B-A2.5B-Thinking"
+served_model_name = "mellum2"        # --served-model-name; MUST match MELLUM_MODEL
+reasoning_parser = "qwen3"           # Thinking variant; omit for Instruct
+server_url = "http://127.0.0.1:8000" # vLLM OpenAI-compatible server; set MELLUM_UPSTREAM if remote
+proxy_url = "http://127.0.0.1:8077"  # metering passthrough; harnesses use this
+dummy_key_env = "MELLUM_DUMMY_KEY"

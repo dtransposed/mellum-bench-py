@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mellum-bench"
+version = "0.1.0"
+description = "Benchmark Arm A (Opus-4.7 advisor + local Mellum2 harness workers: codex/opencode/pi, served by vLLM) vs Arm B (Claude subagent spawning) on summarization & context-gathering tasks."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+
+# Exact-pinned (no floating ranges) — enforced by tests/security/test_supply_chain.py.
+dependencies = [
+    "pydantic==2.12.0",
+    "pyyaml==6.0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.4.1",
+    "pytest-cov==6.0.0",
+    "pip-audit==2.9.0",
+]
+
+[project.scripts]
+mellum-bench = "mellum_bench.bin.cli:main"
+mellum-bench-demo = "mellum_bench.bin.demo:main"
+mellum-bench-smoke = "mellum_bench.bin.smoke:main"
+mellum-bench-profile = "mellum_bench.bin.profile:main"
+mellum-bench-rejudge = "mellum_bench.bin.rejudge:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mellum_bench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Exclude the real-cost e2e suite by default; run it explicitly with `-m e2e`.
+addopts = "-m 'not e2e'"
+markers = [
+    "e2e: real-cost end-to-end run (advisor + Arm B + judge call Claude; needs vLLM up)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["mellum_bench"]
+# The bin entrypoints and process/network adapters are exercised by smoke/e2e, not unit tests.
+omit = [
+    "src/mellum_bench/bin/*",
+    "src/mellum_bench/backend/*",
+    "src/mellum_bench/arms/claude.py",
+]

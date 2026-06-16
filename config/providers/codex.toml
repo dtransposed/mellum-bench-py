@@ -1,0 +1,22 @@
+# Codex custom provider for local Mellum2 via the metering proxy.
+# Applied at call time with `-c` overrides (see src/mellum_bench/harnesses/codex.py), or merged
+# into ~/.codex/config.toml.
+# Localhost HTTP is intentional (local inference endpoint); the dummy key carries no secret.
+
+[model_providers.mellum]
+name = "Mellum2 (local, via meter proxy)"
+base_url = "http://127.0.0.1:8077/v1"
+# codex >=0.136 removed `wire_api = "chat"` (errors at load). Use the Responses API, which vLLM
+# serves at /v1/responses. The meter cannot parse Responses-API `usage`, so codex worker token
+# counts are not captured; this is acceptable because Mellum2 is priced at 0 (ARCHITECTURE §7) —
+# cost is unaffected and latency is still metered. See RESULTS.md for the historical context.
+wire_api = "responses"
+env_key = "MELLUM_DUMMY_KEY"
+
+# Model id is a free-form label forwarded to vLLM (which serves whichever model --served-model-name
+# advertises). Select the variant at call time, e.g.
+#   codex exec -c model_provider=mellum -c model=mellum2 ...           # Thinking (default)
+#   codex exec -c model_provider=mellum -c model=mellum2-instruct ...  # Instruct
+# The benchmark sets this from MELLUM_MODEL (see config.py WORKER_MODEL).
+model = "mellum2"
+model_provider = "mellum"
