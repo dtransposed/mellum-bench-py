@@ -213,23 +213,32 @@ def _preflight() -> int | None:
     return None
 
 
-def _run_one_task(task, regime, meter, *, timeout_ms: float, dummy_key: str) -> list[TaskOutcome]:
-    """Run a single task through both arms (rendered live) and return its two outcomes. The meter
-    is shared across tasks by the caller so worker-token attribution spans the whole run."""
-    section(f"Task · {task.id}", "cyan")
-    kv("kind", task.kind)
-    kv("depth", task.depth, "yellow" if task.depth == "deep" else "bold")
-    kv("fixtures", ", ".join(task.fixtures))
-    kv("must contain", golden_facts(task.success), "green")
-    out()
-    panel("PROMPT", " ".join(task.prompt.split()), "gray")
+def _run_one_task(
+    task, regime, meter, *, timeout_ms: float, dummy_key: str,
+    narrate: bool = True, repeat_tag: str | None = None,
+) -> list[TaskOutcome]:
+    """Run a single task through both arms and return its two outcomes. With narrate=True the run is
+    rendered live (task card, plan, stages, answers, judge rationale, head-to-head). With narrate=False
+    it runs quietly (for variance repeats) — only scoring + persistence, no printing. The meter is
+    shared across tasks/repeats by the caller so worker-token attribution spans the whole run.
+    repeat_tag isolates persisted artifacts per repeat (e.g. "r2") so repeats don't clobber each other."""
+    if narrate:
+        section(f"Task · {task.id}", "cyan")
+        kv("kind", task.kind)
+        kv("depth", task.depth, "yellow" if task.depth == "deep" else "bold")
+        kv("fixtures", ", ".join(task.fixtures))
+        kv("must contain", golden_facts(task.success), "green")
+        out()
+        panel("PROMPT", " ".join(task.prompt.split()), "gray")
 
     work_root = REPO_ROOT / "results" / "work" / task.id
-    os.makedirs(work_root, exist_ok=True)
+    if repeat_tag:
+        work_root = work_root / repeat_tag
 
     outcomes: list[TaskOutcome] = []
     for arm, name, color in ((arm_a, "A", "green"), (arm_b, "B", "magenta")):
-        section(f"Arm {name} — {'advisor + Mellum2 workers' if name == 'A' else 'headless Claude + subagents'}", color)
+        if narrate:
+            section(f"Arm {name} — {'advisor + Mellum2 workers' if name == 'A' else 'headless Claude + subagents'}", color)
         work = work_root / arm.id
         os.makedirs(work, exist_ok=True)
         ctx = ArmContext(
@@ -239,38 +248,36 @@ def _run_one_task(task, regime, meter, *, timeout_ms: float, dummy_key: str) -> 
             dummy_key=dummy_key,
             timeout_ms=timeout_ms,
             set_meter_context=meter.set_context,
-            on_event=make_event_printer(arm.id),
+            on_event=make_event_printer(arm.id) if narrate else None,
         )
 
         n_before = len(meter.records())
         res = arm.run(task, regime, ctx)
-
-        # Worker token truth from the meter (Arm A only emits worker traffic).
         worker_recs = meter.records()[n_before:]
         worker_tok = sum(r.prompt_tokens + r.completion_tokens for r in worker_recs)
 
-        out()
-        if not res.ok:
-            out(c(f"  ! arm reported not-ok: {res.detail}", "yellow"))
         answer_region = normalize_answer(res.text)
-        panel("FINAL ANSWER (scored <answer> region)", answer_region or "(empty)", color)
-        kv("latency", f"{res.latency_ms / 1000:.1f}s")
-        kv("cost (charged to arm)", f"${res.usage.cost_usd:.4f}", "yellow")
-        if name == "A":
-            kv("worker tokens (metered)", f"{worker_tok} tok across {len(worker_recs)} calls → $0.00", "green")
-        show_models(res.models)
-
-        # ── scoring ──
         det = score_deterministic(res.text, task.success)
         judged = judge_answer(task, res.text, cwd=str(work), timeout_ms=timeout_ms)
-        out()
-        verdict = c(" PASS ", "bold", "green") if det.passed else c(" FAIL ", "bold", "red")
-        out(f"  Deterministic anchor   {verdict} {c(det.detail, 'dim')}")
-        out(f"  Judge quality          {quality_bar(judged.quality)}")
-        if judged.rationale:
-            panel("JUDGE RATIONALE (Opus 4.8)", " ".join(judged.rationale.split()), "gray")
 
-        # persist (mirror runner's auditable layout)
+        if narrate:
+            out()
+            if not res.ok:
+                out(c(f"  ! arm reported not-ok: {res.detail}", "yellow"))
+            panel("FINAL ANSWER (scored <answer> region)", answer_region or "(empty)", color)
+            kv("latency", f"{res.latency_ms / 1000:.1f}s")
+            kv("cost (charged to arm)", f"${res.usage.cost_usd:.4f}", "yellow")
+            if name == "A":
+                kv("worker tokens (metered)", f"{worker_tok} tok across {len(worker_recs)} calls → $0.00", "green")
+            show_models(res.models)
+            out()
+            verdict = c(" PASS ", "bold", "green") if det.passed else c(" FAIL ", "bold", "red")
+            out(f"  Deterministic anchor   {verdict} {c(det.detail, 'dim')}")
+            out(f"  Judge quality          {quality_bar(judged.quality)}")
+            if judged.rationale:
+                panel("JUDGE RATIONALE (Opus 4.8)", " ".join(judged.rationale.split()), "gray")
+
+        # persist (mirror runner's auditable layout) — always, even quietly, for audit
         _write(work / "answer.txt", res.text)
         if res.artifacts and res.artifacts.plan:
             _write(work / "plan.txt", res.artifacts.plan)
@@ -288,11 +295,12 @@ def _run_one_task(task, regime, meter, *, timeout_ms: float, dummy_key: str) -> 
             latency_ms=res.latency_ms, models=res.models,
         ))
 
-    _head_to_head(task, outcomes, regime.id)
+    if narrate:
+        _head_to_head(task, outcomes, regime.id)
     return outcomes
 
 
-def run_demo(task_ids: list[str], *, timeout_ms: float, dummy_key: str, full: bool) -> int:
+def run_demo(task_ids: list[str], *, timeout_ms: float, dummy_key: str, full: bool, repeat: int = 1) -> int:
     all_tasks = load_task_list(str(REPO_ROOT / "config" / "tasks.yaml"))
     by_id = {t.id: t for t in all_tasks}
     unknown = [tid for tid in task_ids if tid not in by_id]
@@ -302,8 +310,11 @@ def run_demo(task_ids: list[str], *, timeout_ms: float, dummy_key: str, full: bo
     wanted = set(task_ids)
     tasks = [t for t in all_tasks if t.id in wanted]  # keep config (shallow→deep) order
     regime = load_regimes(str(REPO_ROOT / "config" / "regimes.yaml"))[0]
+    repeat = max(1, repeat)
 
     _intro(regime, full=full)
+    if repeat > 1:
+        out(c(f"  ↻ variance mode: each task runs {repeat}× per arm; reporting mean ± range.", "blue"))
     pf = _preflight()
     if pf is not None:
         return pf
@@ -314,22 +325,149 @@ def run_demo(task_ids: list[str], *, timeout_ms: float, dummy_key: str, full: bo
     out(c("  ⚙ ", "gray") + f"metering proxy up on :{PROXY_PORT} — the single source of truth for worker tokens.")
 
     all_outcomes: list[TaskOutcome] = []
+    # samples_by_task[task_id] = list over repeats of {"A": outcome, "B": outcome}
+    samples_by_task: dict[str, list[dict[str, TaskOutcome]]] = {}
     try:
         for i, task in enumerate(tasks, 1):
-            if len(tasks) > 1:
+            if len(tasks) > 1 or repeat > 1:
                 out()
                 rule("━", "blue")
-                out(c(f"  ▕ TASK {i}/{len(tasks)} · {task.id} ({task.depth})", "bold", "blue"))
-            all_outcomes += _run_one_task(task, regime, meter, timeout_ms=timeout_ms, dummy_key=dummy_key)
+                suffix = f" — {repeat}× for variance" if repeat > 1 else ""
+                out(c(f"  ▕ TASK {i}/{len(tasks)} · {task.id} ({task.depth}){suffix}", "bold", "blue"))
+            if repeat == 1:
+                all_outcomes += _run_one_task(task, regime, meter, timeout_ms=timeout_ms, dummy_key=dummy_key)
+            else:
+                reps: list[dict[str, TaskOutcome]] = []
+                for r in range(1, repeat + 1):
+                    outs = _run_one_task(
+                        task, regime, meter, timeout_ms=timeout_ms, dummy_key=dummy_key,
+                        narrate=False, repeat_tag=f"r{r}",
+                    )
+                    d = {o.arm: o for o in outs}
+                    reps.append(d)
+                    all_outcomes += outs
+                    oa, ob = d.get("A"), d.get("B")
+                    out("   " + c(f"run {r}", "dim") + "  "
+                        + _runmark("A", oa) + "   " + _runmark("B", ob))
+                samples_by_task[task.id] = reps
+                _task_variance(task, reps)
     finally:
         meter.stop()
 
-    if len(tasks) > 1:
+    if repeat > 1:
+        _variance_report(tasks, samples_by_task, regime.id, repeat)
+    elif len(tasks) > 1:
         _full_report(tasks, all_outcomes, regime.id)
 
     out()
     out(c("  artifacts: ", "dim") + str(results_dir / "work"))
     return 0
+
+
+def _runmark(name: str, o) -> str:
+    """Compact one-run marker: 'A ✓ 0.78' colored by pass."""
+    if o is None:
+        return c(f"{name} —", "dim")
+    mark = "✓" if o.passed else "✗"
+    q = f"{o.quality:.2f}" if o.quality is not None else "n/a"
+    return c(f"{name} {mark} {q}", "green" if o.passed else "red")
+
+
+def _mean(xs: list[float]) -> float:
+    return sum(xs) / len(xs) if xs else 0.0
+
+
+def _task_variance(task, reps: list[dict[str, TaskOutcome]]) -> None:
+    """Per-task spread across repeats: pass fraction and quality mean[min–max] per arm."""
+    out()
+    for name, color in (("A", "green"), ("B", "magenta")):
+        os_ = [r[name] for r in reps if r.get(name)]
+        n = len(os_)
+        passes = sum(1 for o in os_ if o.passed)
+        qs = [o.quality for o in os_ if o.quality is not None]
+        qstr = f"{_mean(qs):.2f} [{min(qs):.2f}–{max(qs):.2f}]" if qs else "n/a"
+        out(f"   {c('Arm ' + name, color, 'bold')}  pass {c(f'{passes}/{n}', 'bold')}   "
+            + f"quality {c(qstr, 'bold')}")
+
+
+def _variance_report(tasks, samples_by_task: dict, regime_id: str, repeat: int) -> None:
+    """Whole-run view WITH variance: per-task mean±range over repeats, totals, and a crossover computed
+    on per-task MEAN quality (not a single noisy sample), plus how stable the per-task winner was."""
+    out()
+    out(c(f"  FULL BENCHMARK RESULTS · {repeat}× per task (mean ± range)  ", "bold", "bgmag"))
+
+    section("Per task (pass fraction · quality mean[min–max] over repeats)", "blue")
+    tw, dw, cw = 22, 9, 22
+    out("  " + "task".ljust(tw) + "depth".ljust(dw)
+        + c("Arm A".ljust(cw), "green", "bold") + c("Arm B".ljust(cw), "magenta", "bold")
+        + c("B>A runs", "bold"))
+    rule()
+
+    # Per-task mean outcomes feed the robust crossover.
+    mean_outcomes: list[TaskOutcome] = []
+    for t in tasks:
+        reps = samples_by_task.get(t.id, [])
+        cell = {}
+        bwins = 0
+        for name in ("A", "B"):
+            os_ = [r[name] for r in reps if r.get(name)]
+            qs = [o.quality for o in os_ if o.quality is not None]
+            passes = sum(1 for o in os_ if o.passed)
+            mq = _mean(qs) if qs else 0.0
+            cell[name] = f"{passes}/{len(os_)}  {mq:.2f}[{min(qs):.2f}-{max(qs):.2f}]" if qs else "n/a"
+            mean_outcomes.append(TaskOutcome(
+                task_id=t.id, depth=t.depth, arm=name, regime_id=regime_id,
+                passed=(passes * 2 >= len(os_) and len(os_) > 0),  # majority-pass
+                quality=mq if qs else None,
+                cost_usd=_mean([o.cost_usd for o in os_]) if os_ else 0.0,
+                latency_ms=_mean([o.latency_ms for o in os_]) if os_ else 0.0,
+            ))
+        for r in reps:  # how often did B beat A on quality across repeats?
+            a, b = r.get("A"), r.get("B")
+            if a and b and a.quality is not None and b.quality is not None and b.quality > a.quality:
+                bwins += 1
+        ck = "magenta" if bwins * 2 > len(reps) else "green" if bwins == 0 else "yellow"
+        out("  " + t.id.ljust(tw) + c(t.depth.ljust(dw), "dim")
+            + c(cell["A"].ljust(cw), "bold") + c(cell["B"].ljust(cw), "bold")
+            + c(f"{bwins}/{len(reps)}", ck, "bold"))
+
+    # Totals over ALL repeats (aggregate already means across every task-repeat sample).
+    all_outcomes = [o for reps in samples_by_task.values() for r in reps for o in r.values()]
+    aggs = {x.arm: x for x in aggregate(all_outcomes)}
+    a, b = aggs.get("A"), aggs.get("B")
+    if a and b:
+        def sd(x: float) -> str:
+            return "∞" if math.isinf(x) else f"{x:.1f}"
+        section("Totals across all task-repeats", "blue")
+        rows = [
+            ("pass rate", f"{a.pass_count}/{a.n}", f"{b.pass_count}/{b.n}"),
+            ("mean quality", f"{a.mean_quality:.2f}" if a.mean_quality is not None else "n/a",
+             f"{b.mean_quality:.2f}" if b.mean_quality is not None else "n/a"),
+            ("total cost", f"${a.total_cost_usd:.4f}", f"${b.total_cost_usd:.4f}"),
+            ("mean latency", f"{a.mean_latency_ms/1000:.1f}s", f"{b.mean_latency_ms/1000:.1f}s"),
+            ("success / $", sd(a.success_per_dollar), sd(b.success_per_dollar)),
+            ("quality / $", sd(a.quality_per_dollar), sd(b.quality_per_dollar)),
+        ]
+        out("  " + "metric".ljust(tw) + c("Arm A".ljust(cw), "green", "bold") + c("Arm B", "magenta", "bold"))
+        rule()
+        for label, va, vb in rows:
+            out("  " + c(label.ljust(tw), "dim") + va.ljust(cw) + vb)
+        out()
+        out(c("Verdict (on means)", "bold", "blue"))
+        _verdict_line("Cost-efficiency (success/$)", decide_winner(regime_id, list(aggs.values()), "success_per_dollar"))
+        qv = decide_winner(regime_id, list(aggs.values()), "quality_only")
+        _verdict_line(f"Quality ({qv.metric}, headline)", qv)
+
+    # Crossover computed on per-task MEAN quality / majority-pass — robust to single-sample noise.
+    depth_order = [t.id for t in tasks]
+    xp = find_crossover(mean_outcomes, depth_order, "pass")
+    xq = find_crossover(mean_outcomes, depth_order, "quality")
+    section("★ Crossover on means  (walking shallow → deep)", "blue")
+    out(c(f"  computed on per-task means over {repeat} repeats (not a single sample):", "dim"))
+    out(f"  {c('•', 'blue')} pass-rate lens:  "
+        + (c(xp, "magenta", "bold") if xp else c("none — Arm A never bettered on pass/fail", "green")))
+    out(f"  {c('•', 'blue')} quality lens:    "
+        + (c(xq, "magenta", "bold") if xq else c("none — Arm A never bettered on quality", "green")))
 
 
 def _head_to_head(task, outcomes: list[TaskOutcome], regime_id: str) -> None:
@@ -479,6 +617,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Colourful mellum-bench runner (PAID).")
     parser.add_argument("--task", default=DEFAULT_TASK, help=f"single task id (default {DEFAULT_TASK})")
     parser.add_argument("--all", action="store_true", help="run the FULL benchmark: every task, both arms, + crossover")
+    parser.add_argument("--repeat", type=int, default=1, metavar="N",
+                        help="run each task N× per arm and report mean ± range (variance mode). N>1 multiplies cost.")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto")
     args = parser.parse_args()
     _ENABLED = _resolve_color(args.color)
@@ -495,6 +635,7 @@ def main() -> None:
             timeout_ms=float(os.environ.get("BENCH_TIMEOUT_MS", 300_000)),
             dummy_key=os.environ.get("MELLUM_DUMMY_KEY", "local-dummy"),
             full=args.all,
+            repeat=args.repeat,
         )
     except KeyboardInterrupt:
         out(c("\nInterrupted.", "yellow"))
