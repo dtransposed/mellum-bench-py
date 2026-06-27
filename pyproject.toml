@@ -9,6 +9,8 @@ description = "Benchmark Arm A (Opus-4.7 advisor + local Mellum2 harness workers
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
+authors = [{ name = "Damian (@dtransposed)" }]
+urls = { Homepage = "https://github.com/dtransposed/mellum-bench-py", "Original benchmark" = "https://github.com/kkang132/mellum-bench" }
 
 # Exact-pinned (no floating ranges) — enforced by tests/security/test_supply_chain.py.
 dependencies = [

@@ -2,8 +2,9 @@
 
 Normative. Every rule marked **MUST** binds any agent, human or otherwise, that edits this repository;
 a violation fails review. The document is the single source of intent, so that the code need not be
-re-read to recover it. This is the Python / vLLM port of the original TypeScript benchmark; the contract
-below is unchanged in substance, with module paths in `src/mellum_bench/`.
+re-read to recover it. This is the Python / vLLM port of the original TypeScript benchmark
+([kkang132/mellum-bench](https://github.com/kkang132/mellum-bench)); the contract below is unchanged in
+substance, with module paths in `src/mellum_bench/`.
 
 ## 1. Definitions
 

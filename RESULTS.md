@@ -1,8 +1,9 @@
 # Results
 
-The numbers below are the **reference run from the original TypeScript implementation** (n = 1, Mellum2
-on llama.cpp), carried over because the methodology — tasks, arms, scoring, cost accounting — is
-identical in this Python port. They are directional, not definitive. **Regenerate on your own stack**
+The numbers below are the **reference run from the original TypeScript implementation**
+([kkang132/mellum-bench](https://github.com/kkang132/mellum-bench); n = 1, Mellum2 on llama.cpp),
+carried over because the methodology — tasks, arms, scoring, cost accounting — is identical in this
+Python port. They are directional, not definitive. **Regenerate on your own stack**
 (Python + vLLM) with `mellum-bench`; cost figures are reproducible, quality figures are directional.
 Raw artefacts (`results/report.json`, transcripts) are not committed.
 

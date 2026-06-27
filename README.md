@@ -7,9 +7,12 @@ harnesses (`codex`, `opencode`, `pi`); and **Arm B**, Claude (Opus 4.7) performi
 its own subagents. The same five tasks are scored by two lenses: a deterministic substance check and an
 Opus 4.8 judge.
 
-This is a Python port of the original TypeScript benchmark, with the local model served by **vLLM**
-instead of llama.cpp. The contract that governs the code is [`ARCHITECTURE.md`](./ARCHITECTURE.md); read
-it before editing.
+This is a Python port of the original TypeScript benchmark
+[**kkang132/mellum-bench**](https://github.com/kkang132/mellum-bench) by [@kkang132](https://github.com/kkang132),
+with the local model served by **vLLM** instead of llama.cpp. The methodology — tasks, arms, scoring,
+cost accounting — is carried over unchanged; this port re-implements the orchestration in Python and
+swaps the serving stack. The contract that governs the code is [`ARCHITECTURE.md`](./ARCHITECTURE.md);
+read it before editing. See [Credits](#9-credits).
 
 ## 1. The question
 
@@ -89,7 +92,7 @@ are registered in `config/providers/{codex.toml,pi.models.json,opencode.json}`.
 ## 4. Checkout and setup
 
 ```bash
-git clone <this-repo> && cd mellum-bench-py
+git clone https://github.com/dtransposed/mellum-bench-py && cd mellum-bench-py
 python3 -m venv .venv && source .venv/bin/activate   # or: uv venv && source .venv/bin/activate
 pip install -e ".[dev]"      # project + pytest/pip-audit
 bash scripts/setup.sh        # pinned harnesses (codex, opencode, pi) + vLLM + Pi provider config
@@ -146,3 +149,14 @@ in the loop.
 - `opencode`'s background server can bleed calls across pipeline stages, which inflates Arm A latency and
   confounds strict per-stage attribution.
 - Results from a single run are directional, not definitive.
+
+## 9. Credits
+
+Inspired by and ported from the original TypeScript benchmark
+[**mellum-bench**](https://github.com/kkang132/mellum-bench) by
+[**@kkang132**](https://github.com/kkang132). The benchmark design — the two arms, the five
+shallow→deep tasks, the dual deterministic/judge scoring, and the cost-efficiency crossover framing —
+is theirs. This repository is an independent Python / vLLM re-implementation of that design.
+
+Both projects are MIT-licensed; see [`LICENSE`](./LICENSE). Mellum2 is by
+[JetBrains](https://huggingface.co/JetBrains/Mellum2-12B-A2.5B-Thinking).
